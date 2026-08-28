@@ -5,6 +5,7 @@ import {
 	type HIDDevice,
 	type OpenSurfaceResult,
 	type SurfaceContext,
+	type SurfaceOutputVariable,
 	type SurfacePlugin,
 } from '@companion-surface/base'
 import {
@@ -36,78 +37,112 @@ const remoteService = new StreamDeckPluginRemoteService()
 
 const logger = createModuleLogger('Plugin')
 
-const StreamDeckPlugin: SurfacePlugin<SomeStreamDeckDeviceInfo> = {
-	remote: remoteService,
+export const remote = remoteService
 
-	init: async (): Promise<void> => {
-		await remoteService.init()
-	},
-	destroy: async (): Promise<void> => {
-		await remoteService.destroy()
-	},
-
-	checkSupportsHidDevice: (device: HIDDevice): DiscoveredSurfaceInfo<SomeStreamDeckDeviceInfo> | null => {
-		const sdInfo = getStreamDeckDeviceInfo(device)
-		if (!sdInfo || !sdInfo.serialNumber) return null
-
-		const model = DEVICE_MODELS.find((m) => m.id === sdInfo.model)
-
-		logger.debug(`Checked HID device: ${model ? model.productName : `Unknown Model (${sdInfo.model})`}`)
-
-		// Some models, don't have real serial numbers, so we fake them
-		const useFakeSerialNumber = sdInfo.model === DeviceModelId.GALLEON_K100 && !!sdInfo.serialNumber.match(/^[0]+$/)
-		const serialNumber = useFakeSerialNumber ? DeviceModelId.GALLEON_K100 : sdInfo.serialNumber
-		const companyName = sdInfo.model === DeviceModelId.GALLEON_K100 ? 'Corsair' : 'Elgato'
-
-		return {
-			surfaceId: `streamdeck:${serialNumber}`,
-			surfaceIdIsNotUnique: useFakeSerialNumber,
-			description: model ? `${companyName} ${model.productName}` : `${companyName} Stream Deck (${sdInfo.model})`,
-			pluginInfo: { type: 'local', ...sdInfo },
-		}
-	},
-
-	openSurface: async (
-		surfaceId: string,
-		pluginInfo: SomeStreamDeckDeviceInfo,
-		context: SurfaceContext,
-	): Promise<OpenSurfaceResult> => {
-		const streamdeck =
-			pluginInfo.type === 'remote'
-				? pluginInfo.streamdeck
-				: await openStreamDeck(pluginInfo.path, { jpegOptions: StreamDeckJpegOptions })
-
-		logger.debug(`Opening ${pluginInfo.type} device: ${streamdeck.PRODUCT_NAME} (${surfaceId})`)
-
-		// Log firmware version
-		try {
-			const firmware = await streamdeck.getFirmwareVersion()
-			logger.info(`StreamDeck firmware version: ${firmware}`)
-		} catch (e) {
-			logger.warn(`Failed to get StreamDeck firmware version: ${e}`)
-		}
-
-		const configFields: SomeCompanionInputField[] = []
-		if (streamdeck.MODEL === DeviceModelId.PLUS || streamdeck.MODEL === DeviceModelId.PLUS_XL) {
-			configFields.push({
-				id: 'swipe_can_change_page',
-				label: 'Horizontal Swipe Changes Page',
-				type: 'checkbox',
-				default: false,
-				tooltip: 'Swiping horizontally on the Stream Deck+ LCD-strip will change pages, if enabled.',
-			})
-		}
-
-		return {
-			surface: new StreamDeckWrapper(surfaceId, streamdeck, context),
-			registerProps: {
-				brightness: streamdeck.MODEL !== DeviceModelId.PEDAL,
-				surfaceLayout: createSurfaceSchema(streamdeck),
-				pincodeMap: generatePincodeMap(streamdeck.MODEL),
-				configFields: configFields.length > 0 ? configFields : null,
-				location: pluginInfo.type === 'remote' ? pluginInfo.streamdeck.remoteAddress : null,
-			},
-		}
-	},
+export const init = async (): Promise<void> => {
+	await remoteService.init()
 }
+
+export const destroy = async (): Promise<void> => {
+	await remoteService.destroy()
+}
+
+export const checkSupportsHidDevice = (device: HIDDevice): DiscoveredSurfaceInfo<SomeStreamDeckDeviceInfo> | null => {
+	const sdInfo = getStreamDeckDeviceInfo(device)
+	if (!sdInfo || !sdInfo.serialNumber) return null
+
+	const model = DEVICE_MODELS.find((m) => m.id === sdInfo.model)
+
+	logger.debug(`Checked HID device: ${model ? model.productName : `Unknown Model (${sdInfo.model})`}`)
+
+	// Some models, don't have real serial numbers, so we fake them
+	const useFakeSerialNumber = sdInfo.model === DeviceModelId.GALLEON_K100 && !!sdInfo.serialNumber.match(/^[0]+$/)
+	const serialNumber = useFakeSerialNumber ? DeviceModelId.GALLEON_K100 : sdInfo.serialNumber
+	const companyName = sdInfo.model === DeviceModelId.GALLEON_K100 ? 'Corsair' : 'Elgato'
+
+	return {
+		surfaceId: `streamdeck:${serialNumber}`,
+		surfaceIdIsNotUnique: useFakeSerialNumber,
+		description: model ? `${companyName} ${model.productName}` : `${companyName} Stream Deck (${sdInfo.model})`,
+		pluginInfo: { type: 'local', ...sdInfo },
+	}
+}
+
+export const openSurface = async (
+	surfaceId: string,
+	pluginInfo: SomeStreamDeckDeviceInfo,
+	context: SurfaceContext,
+): Promise<OpenSurfaceResult> => {
+	const streamdeck =
+		pluginInfo.type === 'remote'
+			? pluginInfo.streamdeck
+			: await openStreamDeck(pluginInfo.path, { jpegOptions: StreamDeckJpegOptions })
+
+	logger.debug(`Opening ${pluginInfo.type} device: ${streamdeck.PRODUCT_NAME} (${surfaceId})`)
+
+	// Log firmware version
+	try {
+		const firmware = await streamdeck.getFirmwareVersion()
+		logger.info(`StreamDeck firmware version: ${firmware}`)
+	} catch (e) {
+		logger.warn(`Failed to get StreamDeck firmware version: ${e}`)
+	}
+
+	const configFields: SomeCompanionInputField[] = []
+	if (streamdeck.MODEL === DeviceModelId.PLUS || streamdeck.MODEL === DeviceModelId.PLUS_XL) {
+		configFields.push({
+			id: 'swipe_can_change_page',
+			label: 'Horizontal Swipe Changes Page',
+			type: 'checkbox',
+			default: false,
+			tooltip: 'Swiping horizontally on the Stream Deck+ LCD-strip will change pages, if enabled.',
+		})
+	}
+
+	const transferVariables: SurfaceOutputVariable[] = []
+	if (streamdeck.MODEL === DeviceModelId.NEO) {
+		transferVariables.push(
+			{
+				id: 'neo_lcd_text',
+				type: 'output',
+				name: 'Neo LCD Text',
+				description: 'Text to display on the Neo infobar LCD',
+			},
+			{
+				id: 'neo_lcd_text_color',
+				type: 'output',
+				name: 'Neo LCD Text Color',
+				description: 'Text color as hex (e.g. #ffffff)',
+			},
+			{
+				id: 'neo_lcd_bg_color',
+				type: 'output',
+				name: 'Neo LCD Background Color',
+				description: 'Background color as hex (e.g. #000000)',
+			},
+			{ id: 'neo_lcd_font_size', type: 'output', name: 'Neo LCD Font Size', description: 'Font scale (0 = auto)' },
+		)
+	}
+
+	return {
+		surface: new StreamDeckWrapper(surfaceId, streamdeck, context),
+		registerProps: {
+			brightness: streamdeck.MODEL !== DeviceModelId.PEDAL,
+			surfaceLayout: createSurfaceSchema(streamdeck),
+			pincodeMap: generatePincodeMap(streamdeck.MODEL),
+			configFields: configFields.length > 0 ? configFields : null,
+			location: pluginInfo.type === 'remote' ? pluginInfo.streamdeck.remoteAddress : null,
+			transferVariables: transferVariables.length > 0 ? transferVariables : undefined,
+		},
+	}
+}
+
+const StreamDeckPlugin: SurfacePlugin<SomeStreamDeckDeviceInfo> = {
+	remote,
+	init,
+	destroy,
+	checkSupportsHidDevice,
+	openSurface,
+}
+
 export default StreamDeckPlugin

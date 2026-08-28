@@ -21,6 +21,7 @@ import { getControlId, getControlIdFromXy, matchOffsetByControlId } from './util
 import { checkForFirmwareUpdatesForSurface } from './firmware.js'
 import { StreamDeckTcp } from '@elgato-stream-deck/tcp'
 import { getLcdCellSize } from './surface-schema.js'
+import { NeoLcdManager } from './neo-lcd.js'
 
 export class StreamDeckWrapper implements SurfaceInstance {
 	readonly #logger: ModuleLogger
@@ -38,8 +39,9 @@ export class StreamDeckWrapper implements SurfaceInstance {
 	 * Whether to cleanup the deck on quit
 	 */
 	#shouldCleanupOnQuit = true
-
 	#swipeToChangePage = false
+
+	#neoLcd: NeoLcdManager | null = null
 
 	public get surfaceId(): string {
 		return this.#surfaceId
@@ -53,6 +55,10 @@ export class StreamDeckWrapper implements SurfaceInstance {
 		this.#deck = deck
 		this.#surfaceId = surfaceId
 		this.#context = context
+
+		if (deck.MODEL === DeviceModelId.NEO) {
+			this.#neoLcd = new NeoLcdManager()
+		}
 
 		this.#deck.on('error', (e) => context.disconnect(e as any))
 
@@ -162,6 +168,21 @@ export class StreamDeckWrapper implements SurfaceInstance {
 
 	async ready(): Promise<void> {}
 
+	onVariableValue(name: string, value: string | number | boolean): void {
+		if (this.#neoLcd?.updateVariable(name, String(value ?? ''))) {
+			// Re-render the Neo LCD
+			const lcdControl = this.#deck.CONTROLS.find(
+				(c): c is StreamDeckLcdSegmentControlDefinition => c.type === 'lcd-segment' && !c.drawRegions,
+			)
+			if (lcdControl) {
+				const rgbBuffer = this.#neoLcd.render()
+				this.#deck
+					.fillLcd(lcdControl.id, rgbBuffer, { format: 'rgb' })
+					.catch((e) => this.#logger.error(`fillLcd after variable update failed: ${e}`))
+			}
+		}
+	}
+
 	async setBrightness(percent: number): Promise<void> {
 		await this.#deck.setBrightness(percent)
 	}
@@ -217,11 +238,6 @@ export class StreamDeckWrapper implements SurfaceInstance {
 				})
 			}
 		} else if (control.type === 'lcd-segment') {
-			if (!drawProps.image) {
-				this.#logger.error(`No image provided for lcd-segment: ${drawProps.controlId}`)
-				return
-			}
-
 			// Clear the lcd segment if needed
 			if (this.#fullLcdDirty) {
 				if (signal.aborted) return
@@ -230,16 +246,30 @@ export class StreamDeckWrapper implements SurfaceInstance {
 				await this.#deck.clearLcdSegment(control.id)
 			}
 
-			if (this.#context.isLocked) {
-				// Special case handling for neo lcd strip
-				if (this.#deck.MODEL === DeviceModelId.NEO) {
-					await this.#deck.fillLcd(control.id, drawProps.image, {
-						format: 'rgb',
-					})
-					return
+			if (!control.drawRegions) {
+				// Neo: render from NeoLcdManager state (driven by transfer variables)
+				if (!this.#neoLcd) return
+
+				const rgbBuffer = this.#neoLcd.render()
+
+				const maxAttempts = 3
+				for (let attempts = 1; attempts <= maxAttempts; attempts++) {
+					try {
+						if (signal.aborted) return
+
+						await this.#deck.fillLcd(control.id, rgbBuffer, {
+							format: 'rgb',
+						})
+						return
+					} catch (e) {
+						if (attempts == maxAttempts) {
+							this.#logger.error(`fillLcd of ${drawProps.controlId} failed after ${attempts} attempts: ${e}`)
+							return
+						}
+						await setTimeout(20, { signal })
+					}
 				}
-			}
-			if (control.drawRegions) {
+			} else if (control.drawRegions) {
 				const drawColumn = matchOffsetByControlId(drawProps.controlId, control)
 				if (drawColumn === null) {
 					this.#logger.error(`Failed to find column for controlId ${drawProps.controlId}`)
@@ -270,6 +300,8 @@ export class StreamDeckWrapper implements SurfaceInstance {
 					// Position aligned with the buttons/encoders
 					drawX = matchingEncoder.index * 212 + 20
 				}
+
+				if (!drawProps.image) return
 
 				const maxAttempts = 3
 				for (let attempts = 1; attempts <= maxAttempts; attempts++) {

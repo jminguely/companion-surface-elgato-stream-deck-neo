@@ -84,23 +84,35 @@ export function createSurfaceSchema(deck: StreamDeck): SurfaceSchemaLayoutDefini
 
 				if (columns.length === 0) break
 
-				const presetId = `lcd_${pixelSize.width}x${pixelSize.height}`
-				if (!surfaceLayout.stylePresets[presetId]) {
-					surfaceLayout.stylePresets[presetId] = {
-						bitmap: {
-							w: pixelSize.width,
-							h: pixelSize.height,
-							format: 'rgb',
-						},
+				if (deck.MODEL === DeviceModelId.NEO) {
+					// Neo: LCD is driven by transfer variables, just register the cell as empty
+					for (const i of columns) {
+						const controlId = getControlId(control, i)
+						surfaceLayout.controls[controlId] = {
+							row: control.row,
+							column: control.column + i,
+							stylePreset: 'empty',
+						}
 					}
-				}
+				} else {
+					const presetId = `lcd_${pixelSize.width}x${pixelSize.height}`
+					if (!surfaceLayout.stylePresets[presetId]) {
+						surfaceLayout.stylePresets[presetId] = {
+							bitmap: {
+								w: pixelSize.width,
+								h: pixelSize.height,
+								format: 'rgb',
+							},
+						}
+					}
 
-				for (const i of columns) {
-					const controlId = getControlId(control, i)
-					surfaceLayout.controls[controlId] = {
-						row: control.row,
-						column: control.column + i,
-						stylePreset: presetId,
+					for (const i of columns) {
+						const controlId = getControlId(control, i)
+						surfaceLayout.controls[controlId] = {
+							row: control.row,
+							column: control.column + i,
+							stylePreset: presetId,
+						}
 					}
 				}
 
@@ -128,6 +140,19 @@ export function getLcdCellSize(
 			columns: [0, 2],
 			pixelSize: {
 				width: control.pixelSize.width / 2,
+				height: control.pixelSize.height,
+			},
+		}
+	} else if (model === DeviceModelId.NEO) {
+		// Neo has one physical infobar, but presses map to multiple virtual columns.
+		// Register all column offsets so side actions (eg next/previous page) can be assigned.
+		const columns = Array.from({ length: control.columnSpan }, (_, i) => i)
+		const cellWidth =
+			columns.length > 0 ? Math.floor(control.pixelSize.width / columns.length) : control.pixelSize.width
+		return {
+			columns,
+			pixelSize: {
+				width: cellWidth,
 				height: control.pixelSize.height,
 			},
 		}

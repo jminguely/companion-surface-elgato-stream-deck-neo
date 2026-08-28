@@ -888,9 +888,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"companion-surface-elgato-stream-deck@workspace:.":
+"companion-surface-elgato-stream-deck-neo@workspace:.":
   version: 0.0.0-use.local
-  resolution: "companion-surface-elgato-stream-deck@workspace:."
+  resolution: "companion-surface-elgato-stream-deck-neo@workspace:."
   dependencies:
     "@companion-module/tools": "npm:^3.0.0"
     "@companion-surface/base": "npm:~1.1.3"

@@ -34,7 +34,7 @@ To use the rotary encoders for a control, enable the `Enable Rotary Actions` che
 
 ### Stream Deck Neo
 
-The Stream Deck Neo presents as a 4×3 grid, with the LCD spanning the bottom-center two buttons. We do not currently support drawing to the LCD segment.
+The Stream Deck Neo presents as a 4×3 grid. The bottom row has two side buttons (left/right) and a central LCD info bar (248×58 pixels). The info bar appears as a single button in the grid at row 2, column 1. Click it to configure text or images — the button editor will use the full 248×58 resolution.
 
 ### Stream Deck Studio
 
